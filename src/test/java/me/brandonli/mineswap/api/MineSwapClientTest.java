@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.ServerSocket;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
@@ -67,7 +68,7 @@ final class MineSwapClientTest {
 
     final CompletionException exception =
         assertThrows(CompletionException.class, () -> this.client.readPageAsync(0).join());
-    assertInstanceOf(IllegalStateException.class, exception.getCause());
+    assertInstanceOf(IllegalStateException.class, Objects.requireNonNull(exception.getCause()));
   }
 
   @Test
@@ -83,7 +84,7 @@ final class MineSwapClientTest {
 
     final CompletionException exception =
         assertThrows(CompletionException.class, () -> this.client.readPageAsync(0).join());
-    assertInstanceOf(IllegalStateException.class, exception.getCause());
+    assertInstanceOf(IllegalStateException.class, Objects.requireNonNull(exception.getCause()));
   }
 
   @Test
@@ -95,7 +96,7 @@ final class MineSwapClientTest {
 
     final CompletionException exception =
         assertThrows(CompletionException.class, () -> this.client.writePageAsync(0, page).join());
-    assertInstanceOf(IllegalStateException.class, exception.getCause());
+    assertInstanceOf(IllegalStateException.class, Objects.requireNonNull(exception.getCause()));
   }
 
   @Test

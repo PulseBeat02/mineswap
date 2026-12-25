@@ -26,6 +26,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
 import me.brandonli.mineswap.api.MineSwapClient;
 import me.brandonli.mineswap.api.MineSwapMemorySegment;
+import org.checkerframework.checker.nullness.qual.Nullable;
 
 /**
  * Streams one file at a time into swap memory and reports its progress to an observer.
@@ -82,7 +83,12 @@ final class FileSwapLoader {
     }
 
     try {
-      final Thread thread = this.threadFactory.newThread(() -> this.run(file));
+      final @Nullable Thread thread = this.threadFactory.newThread(() -> this.run(file));
+      if (thread == null) {
+        this.busy.set(false);
+        return Optional.empty();
+      }
+
       thread.start();
       return Optional.of(thread);
     } catch (final RuntimeException | Error exception) {

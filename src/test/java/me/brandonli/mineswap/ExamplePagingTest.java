@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import me.brandonli.mineswap.page.Page;
@@ -58,8 +59,10 @@ final class ExamplePagingTest {
     final Matcher heap = SERVER_HEAP.matcher(script);
     assertTrue(heap.find(), "No server heap in " + BUILD_SCRIPT);
 
-    final long unit = heap.group(2).equals("g") ? 1L << 30 : 1L << 20;
-    final long limit = MapPageIds.computeMaxPages(null, Long.parseLong(heap.group(1)) * unit);
+    final String amount = Objects.requireNonNull(heap.group(1));
+    final String suffix = Objects.requireNonNull(heap.group(2));
+    final long unit = suffix.equals("g") ? 1L << 30 : 1L << 20;
+    final long limit = MapPageIds.computeMaxPages(null, Long.parseLong(amount) * unit);
     final long demoPages = Math.ceilDiv(ExamplePaging.MEMORY_SIZE, Page.PAGE_SIZE_BYTES);
     assertTrue(demoPages <= limit, "The demo needs " + demoPages + " pages, the limit is " + limit);
   }
