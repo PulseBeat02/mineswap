@@ -91,7 +91,10 @@ public final class HTTPMineSwapServer implements MineSwapServer {
 
   int getPort() {
     final @Nullable Javalin running = this.app;
-    Preconditions.checkState(running != null, "Server is not running");
+    if (running == null) {
+      throw new IllegalStateException("Server is not running");
+    }
+
     return running.port();
   }
 

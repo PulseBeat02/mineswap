@@ -45,7 +45,7 @@ public final class MapPageAccessor implements PageAccessor {
     final World world = requireNonNull(Bukkit.getWorld(Page.PAGE_WORLD_NAME));
     final CraftWorld craftWorld = (CraftWorld) world;
     this.level = craftWorld.getHandle();
-    this.marker = this.createFreshMapData();
+    this.marker = createFreshMapData(this.level);
   }
 
   @Override
@@ -90,8 +90,8 @@ public final class MapPageAccessor implements PageAccessor {
     return out;
   }
 
-  private MapItemSavedData createFreshMapData() {
-    final ResourceKey<Level> dimensionKey = this.level.dimension();
+  private static MapItemSavedData createFreshMapData(final ServerLevel level) {
+    final ResourceKey<Level> dimensionKey = level.dimension();
     return MapItemSavedData.createFresh(MARKER_CENTER, MARKER_CENTER, (byte) 0, false, false, dimensionKey);
   }
 
@@ -99,7 +99,7 @@ public final class MapPageAccessor implements PageAccessor {
     final MapId id = new MapId(mapId);
     MapItemSavedData mapData = this.level.getMapData(id);
     if (mapData == null) {
-      mapData = this.createFreshMapData();
+      mapData = createFreshMapData(this.level);
       this.level.setMapData(id, mapData);
     }
 
