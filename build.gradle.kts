@@ -34,6 +34,9 @@ dependencies {
     implementation(platform("com.intellectualsites.bom:bom-newest:1.55"))
     implementation("io.javalin:javalin:6.7.0")
     testImplementation("io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT")
+    // MP3 audio support for RickRollSwapDemo
+    testImplementation("com.googlecode.soundlibs:mp3spi:1.9.5.4")
+    testImplementation("com.googlecode.soundlibs:jlayer:1.0.1.4")
 }
 
 val targetJavaVersion = 25
