@@ -17,16 +17,15 @@
  */
 package me.brandonli.mineswap;
 
-import me.brandonli.mineswap.api.MineSwapClient;
-import me.brandonli.mineswap.api.MineSwapMemorySegment;
-import me.brandonli.mineswap.page.Page;
-
-import javax.swing.*;
 import java.awt.*;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.*;
+import me.brandonli.mineswap.api.MineSwapClient;
+import me.brandonli.mineswap.api.MineSwapMemorySegment;
+import me.brandonli.mineswap.page.Page;
 
 // this example is AI geneerated cuz im too lazy to write it myself :(
 // but the main code is handwritten by me
@@ -130,7 +129,7 @@ public final class ExamplePaging {
 
       phase.set(4);
       status.set(
-              "Complete! " + (sorted ? "Sort verified successfully." : "Sort verification FAILED!"));
+          "Complete! " + (sorted ? "Sort verified successfully." : "Sort verification FAILED!"));
       globalMem = null;
     }
   }
@@ -213,7 +212,7 @@ public final class ExamplePaging {
       final Graphics2D g2 = (Graphics2D) g;
       g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
       g2.setRenderingHint(
-              RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HRGB);
+          RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_LCD_HRGB);
 
       final int width = getWidth();
       final int height = getHeight();
@@ -235,8 +234,8 @@ public final class ExamplePaging {
       g2.setFont(new Font("SansSerif", Font.PLAIN, 16));
       g2.setColor(new Color(150, 150, 170));
       final String subtitle = String.format(
-              "%,d integers | %,d pages | Memory: 1 GB",
-              NUM_ELEMENTS, MEMORY_SIZE / Page.PAGE_SIZE_BYTES + 1);
+          "%,d integers | %,d pages | Memory: 1 GB",
+          NUM_ELEMENTS, MEMORY_SIZE / Page.PAGE_SIZE_BYTES + 1);
       final int subWidth = g2.getFontMetrics().stringWidth(subtitle);
       g2.drawString(subtitle, (width - subWidth) / 2, 65);
     }
@@ -258,29 +257,29 @@ public final class ExamplePaging {
 
       g2.setColor(TEXT_COLOR);
       final String phaseStr =
-              switch (currentPhase) {
-                case 0 -> "Initializing";
-                case 1 -> "Phase 1: Writing Data";
-                case 2 -> "Phase 2: Sorting (QuickSort)";
-                case 3 -> "Phase 3: Verification";
-                case 4 -> "Complete";
-                default -> "Unknown";
-              };
+          switch (currentPhase) {
+            case 0 -> "Initializing";
+            case 1 -> "Phase 1: Writing Data";
+            case 2 -> "Phase 2: Sorting (QuickSort)";
+            case 3 -> "Phase 3: Verification";
+            case 4 -> "Complete";
+            default -> "Unknown";
+          };
       g2.drawString("Current Phase: " + phaseStr, leftX, y);
       y += 25;
 
       if (currentPhase == 1) {
         final double pct = (prog * 100.0) / NUM_ELEMENTS;
         g2.drawString(
-                String.format("Write Progress: %,d / %,d (%.2f%%)", prog, NUM_ELEMENTS, pct), leftX, y);
+            String.format("Write Progress: %,d / %,d (%.2f%%)", prog, NUM_ELEMENTS, pct), leftX, y);
       } else if (currentPhase == 2) {
         g2.drawString(String.format("Swap Operations: %,d", swaps), leftX, y);
       } else if (currentPhase == 3) {
         final double pct = (prog * 100.0) / NUM_ELEMENTS;
         g2.drawString(
-                String.format("Verify Progress: %,d / %,d (%.2f%%)", prog, NUM_ELEMENTS, pct),
-                leftX,
-                y);
+            String.format("Verify Progress: %,d / %,d (%.2f%%)", prog, NUM_ELEMENTS, pct),
+            leftX,
+            y);
       }
       y = 100;
 
@@ -332,7 +331,7 @@ public final class ExamplePaging {
       final int filledWidth = (int) (barWidth * pct);
       if (filledWidth > 0) {
         final GradientPaint gradient = new GradientPaint(
-                barX, barY, PROGRESS_FG, barX + barWidth, barY, new Color(150, 100, 255));
+            barX, barY, PROGRESS_FG, barX + barWidth, barY, new Color(150, 100, 255));
         g2.setPaint(gradient);
         g2.fillRoundRect(barX, barY, filledWidth, barHeight, 10, 10);
       }

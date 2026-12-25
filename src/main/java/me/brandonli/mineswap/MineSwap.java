@@ -17,6 +17,8 @@
  */
 package me.brandonli.mineswap;
 
+import static java.util.Objects.requireNonNull;
+
 import me.brandonli.mineswap.http.HTTPMineSwapServer;
 import me.brandonli.mineswap.page.BlockPagedStore;
 import me.brandonli.mineswap.page.Page;
@@ -29,8 +31,6 @@ import org.bukkit.World;
 import org.bukkit.WorldCreator;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.plugin.java.JavaPlugin;
-
-import static java.util.Objects.requireNonNull;
 
 public final class MineSwap extends JavaPlugin {
 
