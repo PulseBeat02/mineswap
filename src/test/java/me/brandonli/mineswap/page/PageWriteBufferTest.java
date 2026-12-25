@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -131,7 +132,7 @@ final class PageWriteBufferTest {
     this.buffer.processBatch(this.accessor, BATCH_LIMIT, NO_TIME_LIMIT);
 
     final CompletionException exception = assertThrows(CompletionException.class, failed::join);
-    assertInstanceOf(NoSuchMethodError.class, exception.getCause());
+    assertInstanceOf(NoSuchMethodError.class, Objects.requireNonNull(exception.getCause()));
     assertTrue(this.buffer.findPendingWrite(5).isEmpty());
   }
 
