@@ -17,16 +17,16 @@
  */
 package me.brandonli.mineswap;
 
-import me.brandonli.mineswap.api.MineSwapClient;
-import me.brandonli.mineswap.api.MineSwapMemorySegment;
-import me.brandonli.mineswap.page.Page;
-
-import javax.swing.*;
 import java.awt.*;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.*;
+import me.brandonli.mineswap.api.MineSwapClient;
+import me.brandonli.mineswap.api.MineSwapMemorySegment;
+import me.brandonli.mineswap.page.Page;
 
 // this example is AI geneerated cuz im too lazy to write it myself :(
 // but the main code is handwritten by me
@@ -35,8 +35,10 @@ public final class ExamplePaging {
 
   private static final long ONE_GIGABYTE = 1L * 1024 * 1024 * 1024;
   private static final int NUM_ELEMENTS = (int) (ONE_GIGABYTE / 4);
-  private static final long MEMORY_SIZE = ONE_GIGABYTE + 4096;
+  static final long MEMORY_SIZE = ONE_GIGABYTE + 4096;
   private static final int SAMPLE_COUNT = 1024;
+  private static final int SAMPLE_STEP = NUM_ELEMENTS / SAMPLE_COUNT;
+  private static final int FAILED_PHASE = 5;
 
   private static final AtomicInteger phase = new AtomicInteger(0);
   private static final AtomicLong progress = new AtomicLong(0);
@@ -48,9 +50,8 @@ public final class ExamplePaging {
   private static final AtomicReference<String> status = new AtomicReference<>("Initializing...");
   private static final AtomicReference<Boolean> sortVerified = new AtomicReference<>(null);
 
-  private static volatile int[] visualSamples = new int[SAMPLE_COUNT];
+  private static final AtomicIntegerArray visualSamples = new AtomicIntegerArray(SAMPLE_COUNT);
   private static volatile int highlightIndex = -1;
-  private static volatile MineSwapMemorySegment globalMem;
 
   public static void main(final String[] args) {
     SwingUtilities.invokeLater(ExamplePaging::createAndShowGUI);
@@ -66,20 +67,44 @@ public final class ExamplePaging {
     frame.add(vizPanel);
     frame.setVisible(true);
 
-    final Timer refreshTimer = new Timer(50, e -> {
-      updateVisualSamples();
-      vizPanel.repaint();
-    });
+    final Timer refreshTimer = new Timer(50, e -> vizPanel.repaint());
     refreshTimer.start();
 
     new Thread(() -> runSort(), "SortThread").start();
   }
 
+  static int highlightIndexOf(final int index) {
+    return (int) ((long) index * SAMPLE_COUNT / NUM_ELEMENTS);
+  }
+
+  static int sampleSlotOf(final int index) {
+    if (index % SAMPLE_STEP != 0) {
+      return -1;
+    }
+
+    final int slot = index / SAMPLE_STEP;
+    return slot < SAMPLE_COUNT ? slot : -1;
+  }
+
+  private static void publishSample(final int index, final int value) {
+    final int slot = sampleSlotOf(index);
+    if (slot >= 0) {
+      visualSamples.set(slot, value);
+    }
+  }
+
   private static void runSort() {
+    try {
+      sortInSwap();
+    } catch (final Throwable throwable) {
+      status.set("Failed: " + throwable);
+      phase.set(FAILED_PHASE);
+    }
+  }
+
+  private static void sortInSwap() {
     final MineSwapClient client = new MineSwapClient("http://localhost:8080");
     try (final MineSwapMemorySegment mem = new MineSwapMemorySegment(client, MEMORY_SIZE, 512)) {
-      globalMem = mem;
-
       phase.set(1);
       status.set("Generating and writing random integers...");
       startTime.set(System.currentTimeMillis());
@@ -89,12 +114,9 @@ public final class ExamplePaging {
         final int value = random.nextInt();
         mem.setInt((long) i * 4, value);
         progress.set(i + 1);
-        if (i < SAMPLE_COUNT) {
-          visualSamples[i] = value;
-        }
+        publishSample(i, value);
       }
       writeTime.set(System.currentTimeMillis() - startTime.get());
-      updateVisualSamples();
 
       phase.set(2);
       status.set("Sorting in Minecraft memory using QuickSort...");
@@ -105,7 +127,6 @@ public final class ExamplePaging {
       quickSort(mem, 0, NUM_ELEMENTS - 1);
 
       sortTime.set(System.currentTimeMillis() - startTime.get());
-      updateVisualSamples();
 
       phase.set(3);
       status.set("Verifying sort...");
@@ -126,29 +147,10 @@ public final class ExamplePaging {
 
       verifyTime.set(System.currentTimeMillis() - startTime.get());
       sortVerified.set(sorted);
-      updateVisualSamples();
 
       phase.set(4);
       status.set(
               "Complete! " + (sorted ? "Sort verified successfully." : "Sort verification FAILED!"));
-      globalMem = null;
-    }
-  }
-
-  private static void updateVisualSamples() {
-    final MineSwapMemorySegment mem = globalMem;
-    if (mem == null) {
-      return;
-    }
-    try {
-      final int step = NUM_ELEMENTS / SAMPLE_COUNT;
-      for (int i = 0; i < SAMPLE_COUNT; i++) {
-        final int idx = i * step;
-        if (idx < NUM_ELEMENTS) {
-          visualSamples[i] = mem.getInt((long) idx * 4);
-        }
-      }
-    } catch (final Exception ignored) {
     }
   }
 
@@ -184,11 +186,13 @@ public final class ExamplePaging {
     final int b = mem.getInt((long) j * 4);
     mem.setInt((long) i * 4, b);
     mem.setInt((long) j * 4, a);
+    publishSample(i, b);
+    publishSample(j, a);
 
     final long count = swapCount.incrementAndGet();
     if (count % 100_000 == 0) {
       progress.set(count);
-      highlightIndex = (i * SAMPLE_COUNT) / NUM_ELEMENTS;
+      highlightIndex = highlightIndexOf(i);
     }
   }
 
@@ -264,6 +268,7 @@ public final class ExamplePaging {
                 case 2 -> "Phase 2: Sorting (QuickSort)";
                 case 3 -> "Phase 3: Verification";
                 case 4 -> "Complete";
+                case FAILED_PHASE -> "Failed";
                 default -> "Unknown";
               };
       g2.drawString("Current Phase: " + phaseStr, leftX, y);
@@ -296,7 +301,7 @@ public final class ExamplePaging {
       g2.drawString(String.format("Verify Time: %,d ms", vt), rightX, y);
       y += 25;
 
-      if (currentPhase >= 4) {
+      if (currentPhase == 4) {
         final long total = wt + st + vt;
         g2.setColor(ACCENT_COLOR);
         g2.drawString(String.format("Total Time:  %,d ms", total), rightX, y);
@@ -325,7 +330,7 @@ public final class ExamplePaging {
         pct = (progress.get() * 1.0) / NUM_ELEMENTS;
       } else if (currentPhase == 2) {
         pct = Math.min(1.0, swapCount.get() / (NUM_ELEMENTS * 2.0));
-      } else if (currentPhase >= 4) {
+      } else if (currentPhase == 4) {
         pct = 1.0;
       }
 
@@ -356,9 +361,9 @@ public final class ExamplePaging {
       g2.setColor(new Color(60, 60, 70));
       g2.drawRoundRect(vizX, vizY, vizWidth, vizHeight, 10, 10);
 
-      final int[] samples = visualSamples;
-      if (samples == null || samples.length == 0) {
-        return;
+      final int[] samples = new int[SAMPLE_COUNT];
+      for (int i = 0; i < SAMPLE_COUNT; i++) {
+        samples[i] = visualSamples.get(i);
       }
 
       long minVal = Long.MAX_VALUE;

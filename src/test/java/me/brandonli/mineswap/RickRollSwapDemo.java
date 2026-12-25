@@ -17,11 +17,6 @@
  */
 package me.brandonli.mineswap;
 
-import me.brandonli.mineswap.api.MineSwapClient;
-import me.brandonli.mineswap.api.MineSwapMemorySegment;
-
-import javax.sound.sampled.*;
-import javax.swing.*;
 import java.awt.*;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -34,6 +29,10 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.sound.sampled.*;
+import javax.swing.*;
+import me.brandonli.mineswap.api.MineSwapClient;
+import me.brandonli.mineswap.api.MineSwapMemorySegment;
 
 @SuppressWarnings("all")
 public final class RickRollSwapDemo {

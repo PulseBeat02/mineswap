@@ -17,10 +17,13 @@
  */
 package me.brandonli.mineswap;
 
+import static java.util.Objects.requireNonNull;
+
 import me.brandonli.mineswap.http.HTTPMineSwapServer;
 import me.brandonli.mineswap.page.BlockPagedStore;
 import me.brandonli.mineswap.page.Page;
 import me.brandonli.mineswap.page.accessor.MapPageAccessor;
+import me.brandonli.mineswap.page.accessor.MapPageIds;
 import me.brandonli.mineswap.page.accessor.PageAccessor;
 import me.brandonli.mineswap.utils.VoidChunkGenerator;
 import org.bukkit.Bukkit;
@@ -29,8 +32,6 @@ import org.bukkit.World;
 import org.bukkit.WorldCreator;
 import org.bukkit.generator.ChunkGenerator;
 import org.bukkit.plugin.java.JavaPlugin;
-
-import static java.util.Objects.requireNonNull;
 
 public final class MineSwap extends JavaPlugin {
 
@@ -41,6 +42,9 @@ public final class MineSwap extends JavaPlugin {
 
   @Override
   public void onEnable() {
+    final long maxPages = MapPageIds.maxPages();
+    this.getLogger().info("Serving up to %s pages.".formatted(maxPages));
+
     this.swapWorld = this.getOrCreateSwapWorld();
     this.store = new BlockPagedStore(this);
     this.server = new HTTPMineSwapServer(this, this.store);
@@ -50,11 +54,14 @@ public final class MineSwap extends JavaPlugin {
 
   @Override
   public void onDisable() {
-    if (this.server != null) {
-      this.server.stop();
-    }
-    if (this.store != null) {
-      this.store.shutdown();
+    try {
+      if (this.server != null) {
+        this.server.stop();
+      }
+    } finally {
+      if (this.store != null) {
+        this.store.shutdown();
+      }
     }
   }
 

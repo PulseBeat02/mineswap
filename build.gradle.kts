@@ -1,4 +1,3 @@
-import xyz.jpenilla.resourcefactory.paper.PaperPluginYaml
 import xyz.jpenilla.runtask.task.AbstractRun
 
 plugins {
@@ -23,26 +22,29 @@ repositories {
     mavenLocal()
     mavenCentral()
     maven("https://repo.papermc.io/repository/maven-public/")
-    maven("https://maven.enginehub.org/repo/")
 }
 
 dependencies {
     paperweight.paperDevBundle("1.21.11-R0.1-SNAPSHOT")
     compileOnly("io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT")
-    compileOnly("com.fastasyncworldedit:FastAsyncWorldEdit-Core")
-    compileOnly("com.fastasyncworldedit:FastAsyncWorldEdit-Bukkit") { isTransitive = false }
-    implementation(platform("com.intellectualsites.bom:bom-newest:1.55"))
     implementation("io.javalin:javalin:6.7.0")
     testImplementation("io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT")
     // MP3 audio support for RickRollSwapDemo
     testImplementation("com.googlecode.soundlibs:mp3spi:1.9.5.4")
     testImplementation("com.googlecode.soundlibs:jlayer:1.0.1.4")
+    testImplementation(platform("org.junit:junit-bom:5.13.4"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-val targetJavaVersion = 25
+// Paper 1.21.11 runs on Java 21, so the plugin must not target anything newer.
+val releaseJavaVersion = 21
+
+// The JDK that builds the plugin and the JetBrains Runtime that runs the test server.
+val toolchainJavaVersion = 25
 java {
-    val javaVersion = JavaVersion.toVersion(targetJavaVersion)
-    val language = JavaLanguageVersion.of(targetJavaVersion)
+    val javaVersion = JavaVersion.toVersion(releaseJavaVersion)
+    val language = JavaLanguageVersion.of(toolchainJavaVersion)
     sourceCompatibility = javaVersion
     targetCompatibility = javaVersion
     toolchain.languageVersion.set(language)
@@ -51,9 +53,9 @@ java {
 tasks.withType<AbstractRun>().configureEach {
     javaLauncher.set(javaToolchains.launcherFor {
         vendor = JvmVendorSpec.JETBRAINS
-        languageVersion = JavaLanguageVersion.of(targetJavaVersion)
+        languageVersion = JavaLanguageVersion.of(toolchainJavaVersion)
     })
-    jvmArgs("-Xmx2040m", "-XX:+AllowEnhancedClassRedefinition", "-XX:+AllowRedefinitionToAddDeleteMethods")
+    jvmArgs("-Xmx3g", "-XX:+AllowEnhancedClassRedefinition", "-XX:+AllowRedefinitionToAddDeleteMethods")
 }
 
 paperPluginYaml {
@@ -61,10 +63,9 @@ paperPluginYaml {
     version = "${project.version}"
     description = "When you can't afford RAM"
     authors = listOf("PulseBeat_02")
-    apiVersion = "1.21"
+    apiVersion = "1.21.11"
     prefix = "MineSwap"
     main = "me.brandonli.mineswap.MineSwap"
-    dependencies.server("WorldEdit", PaperPluginYaml.Load.BEFORE, true)
 }
 
 tasks {
@@ -77,11 +78,15 @@ tasks {
         failOnNoDiscoveredTests = false
     }
 
+    test {
+        useJUnitPlatform()
+    }
+
     withType<JavaCompile>().configureEach {
         val set = setOf("-parameters", "-Xlint:deprecation", "-Xlint:unchecked")
         options.compilerArgs.addAll(set)
         options.encoding = "UTF-8"
-        options.release.set(targetJavaVersion)
+        options.release.set(releaseJavaVersion)
         options.isFork = true
         options.forkOptions.memoryMaximumSize = "4g"
         options.compilerArgs.addAll(listOf("-Xmaxerrs", "1000"))
@@ -93,18 +98,15 @@ tasks {
         }
     }
 
-    assemble {
-        dependsOn("shadowJar")
-    }
-
     build {
         dependsOn("spotlessApply")
     }
 
+    assemble {
+        dependsOn("shadowJar")
+    }
+
     runServer {
-        downloadPlugins {
-            url("https://cdn.modrinth.com/data/z4HZZnLr/versions/MOe9fY3h/FastAsyncWorldEdit-Bukkit-2.15.0.jar")
-        }
         minecraftVersion("1.21.11")
     }
 
