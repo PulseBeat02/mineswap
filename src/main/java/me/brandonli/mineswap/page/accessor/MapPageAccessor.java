@@ -32,21 +32,29 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 
 public final class MapPageAccessor implements PageAccessor {
 
-  private static final int MAP_SIZE = 128;
-  private static final int MAP_BYTES = MAP_SIZE * MAP_SIZE;
-  private static final int MAPS_PER_PAGE = (Page.PAGE_SIZE_BYTES + MAP_BYTES - 1) / MAP_BYTES;
+  private static final int MAP_SIZE = MapPageIds.MAP_SIZE;
+  private static final int MAP_BYTES = MapPageIds.MAP_BYTES;
+  private static final int MAPS_PER_PAGE = MapPageIds.MAPS_PER_PAGE;
+
+  private static final double MARKER_CENTER = 1 << 24;
 
   private final ServerLevel level;
+  private final MapItemSavedData marker;
 
   public MapPageAccessor() {
     final World world = requireNonNull(Bukkit.getWorld(Page.PAGE_WORLD_NAME));
     final CraftWorld craftWorld = (CraftWorld) world;
     this.level = craftWorld.getHandle();
+    this.marker = this.createFreshMapData();
   }
 
   @Override
   public void writePage(final long pageId, final byte[] data) {
-    final int baseMapId = getBaseMapId(pageId);
+    final int baseMapId = MapPageIds.baseMapId(pageId);
+    for (int i = 0; i < MAPS_PER_PAGE; i++) {
+      this.requireNotForeign(baseMapId + i);
+    }
+
     int dataOffset = 0;
     for (int i = 0; i < MAPS_PER_PAGE && dataOffset < data.length; i++) {
       final int mapId = baseMapId + i;
@@ -62,17 +70,18 @@ public final class MapPageAccessor implements PageAccessor {
 
   @Override
   public byte[] readPage(final long pageId) {
-    final int baseMapId = getBaseMapId(pageId);
+    final int baseMapId = MapPageIds.baseMapId(pageId);
     final byte[] out = new byte[Page.PAGE_SIZE_BYTES];
     int dataOffset = 0;
     for (int i = 0; i < MAPS_PER_PAGE && dataOffset < out.length; i++) {
       final int mapId = baseMapId + i;
-      final MapItemSavedData mapData = this.getMapData(mapId);
+      final @Nullable MapItemSavedData mapData = this.getMapData(mapId);
       if (mapData == null) {
         dataOffset += MAP_BYTES;
         continue;
       }
 
+      this.requireOwned(mapId, mapData);
       final byte[] colors = mapData.colors;
       final int bytesToRead = Math.min(MAP_BYTES, out.length - dataOffset);
       System.arraycopy(colors, 0, out, dataOffset, bytesToRead);
@@ -81,12 +90,16 @@ public final class MapPageAccessor implements PageAccessor {
     return out;
   }
 
+  private MapItemSavedData createFreshMapData() {
+    final ResourceKey<Level> dimensionKey = this.level.dimension();
+    return MapItemSavedData.createFresh(MARKER_CENTER, MARKER_CENTER, (byte) 0, false, false, dimensionKey);
+  }
+
   private MapItemSavedData getOrCreateMapData(final int mapId) {
     final MapId id = new MapId(mapId);
     MapItemSavedData mapData = this.level.getMapData(id);
     if (mapData == null) {
-      final ResourceKey<Level> dimensionKey = this.level.dimension();
-      mapData = MapItemSavedData.createFresh(0, 0, (byte) 0, false, false, dimensionKey);
+      mapData = this.createFreshMapData();
       this.level.setMapData(id, mapData);
     }
 
@@ -98,7 +111,25 @@ public final class MapPageAccessor implements PageAccessor {
     return this.level.getMapData(id);
   }
 
-  private static int getBaseMapId(final long pageId) {
-    return (int) (pageId * MAPS_PER_PAGE);
+  private void requireNotForeign(final int mapId) {
+    final @Nullable MapItemSavedData mapData = this.getMapData(mapId);
+    if (mapData != null) {
+      this.requireOwned(mapId, mapData);
+    }
+  }
+
+  private void requireOwned(final int mapId, final MapItemSavedData mapData) {
+    if (this.isOwned(mapData)) {
+      return;
+    }
+
+    final String message = "Map %d exists but was not created by MineSwap".formatted(mapId);
+    throw new IllegalStateException(message);
+  }
+
+  private boolean isOwned(final MapItemSavedData mapData) {
+    return mapData.dimension.equals(this.marker.dimension)
+        && mapData.centerX == this.marker.centerX
+        && mapData.centerZ == this.marker.centerZ;
   }
 }

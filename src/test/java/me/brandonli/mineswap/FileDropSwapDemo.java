@@ -22,17 +22,15 @@ import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
 import java.awt.dnd.*;
 import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.*;
-import me.brandonli.mineswap.api.MineSwapClient;
-import me.brandonli.mineswap.api.MineSwapMemorySegment;
 
 @SuppressWarnings("all")
 public final class FileDropSwapDemo {
+
+  private static final long IDLE_DELAY_MILLISECONDS = 5000;
 
   private static final AtomicReference<String> status =
       new AtomicReference<>("Waiting for file...");
@@ -43,7 +41,9 @@ public final class FileDropSwapDemo {
   private static final AtomicLong loadEndTime = new AtomicLong(0);
   private static final AtomicReference<State> state = new AtomicReference<>(State.IDLE);
 
-  private static volatile MineSwapMemorySegment globalMem;
+  private static final FileSwapLoader loader =
+      new FileSwapLoader("http://localhost:8080", new DemoObserver(), IDLE_DELAY_MILLISECONDS);
+
   private static volatile boolean isDragOver = false;
 
   private enum State {
@@ -51,6 +51,52 @@ public final class FileDropSwapDemo {
     LOADING,
     LOADED,
     ERROR
+  }
+
+  private static final class DemoObserver implements FileSwapLoader.Observer {
+
+    @Override
+    public void loading(final String name, final long size) {
+      fileName.set(name);
+      fileSize.set(size);
+      bytesLoaded.set(0);
+      loadStartTime.set(System.currentTimeMillis());
+      loadEndTime.set(0);
+      status.set("Reading file...");
+      state.set(State.LOADING);
+    }
+
+    @Override
+    public void progress(final long loaded) {
+      bytesLoaded.set(loaded);
+    }
+
+    @Override
+    public void status(final String message) {
+      status.set(message);
+    }
+
+    @Override
+    public void loaded(final long milliseconds) {
+      loadEndTime.set(System.currentTimeMillis());
+      status.set(String.format("File loaded successfully in %,d ms!", milliseconds));
+      state.set(State.LOADED);
+    }
+
+    @Override
+    public void failed(final String message) {
+      status.set(message);
+      state.set(State.ERROR);
+    }
+
+    @Override
+    public void idle() {
+      state.set(State.IDLE);
+      fileName.set("");
+      fileSize.set(0);
+      bytesLoaded.set(0);
+      status.set("Waiting for file...");
+    }
   }
 
   public static void main(final String[] args) {
@@ -99,7 +145,8 @@ public final class FileDropSwapDemo {
             dropPanel.repaint();
 
             try {
-              if (!dtde.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+              if (!dtde.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
+                  || loader.isBusy()) {
                 dtde.rejectDrop();
                 return;
               }
@@ -122,8 +169,8 @@ public final class FileDropSwapDemo {
                 return;
               }
 
-              dtde.dropComplete(true);
-              new Thread(() -> loadFileToSwap(file), "FileLoaderThread").start();
+              final boolean started = loader.tryStart(file.toPath()).isPresent();
+              dtde.dropComplete(started);
             } catch (final Exception e) {
               status.set("Error: " + e.getMessage());
               state.set(State.ERROR);
@@ -137,65 +184,6 @@ public final class FileDropSwapDemo {
     refreshTimer.start();
 
     frame.setVisible(true);
-  }
-
-  private static void loadFileToSwap(final File file) {
-    state.set(State.LOADING);
-    fileName.set(file.getName());
-    fileSize.set(file.length());
-    bytesLoaded.set(0);
-    loadStartTime.set(System.currentTimeMillis());
-    loadEndTime.set(0);
-    status.set("Reading file...");
-
-    final byte[] fileData;
-    try {
-      fileData = Files.readAllBytes(file.toPath());
-    } catch (final IOException e) {
-      status.set("Failed to read file: " + e.getMessage());
-      state.set(State.ERROR);
-      return;
-    }
-
-    status.set("Connecting to server...");
-    final MineSwapClient client = new MineSwapClient("http://localhost:8080");
-
-    final long memorySize = fileData.length + 4096L;
-    status.set("Allocating swap memory...");
-
-    try (final MineSwapMemorySegment mem = new MineSwapMemorySegment(client, memorySize, 256)) {
-      globalMem = mem;
-
-      status.set("Loading file into Minecraft swap...");
-
-      final int chunkSize = 4096;
-      for (int offset = 0; offset < fileData.length; offset += chunkSize) {
-        final int length = Math.min(chunkSize, fileData.length - offset);
-        final byte[] chunk = new byte[length];
-        System.arraycopy(fileData, offset, chunk, 0, length);
-        mem.setBytes(offset, chunk);
-        bytesLoaded.set(offset + length);
-      }
-
-      mem.flushAll();
-      loadEndTime.set(System.currentTimeMillis());
-
-      final long duration = loadEndTime.get() - loadStartTime.get();
-      status.set(String.format("File loaded successfully in %,d ms!", duration));
-      state.set(State.LOADED);
-
-      Thread.sleep(5000);
-      globalMem = null;
-    } catch (final Exception e) {
-      status.set("Error: " + e.getMessage());
-      state.set(State.ERROR);
-    }
-
-    state.set(State.IDLE);
-    fileName.set("");
-    fileSize.set(0);
-    bytesLoaded.set(0);
-    status.set("Waiting for file...");
   }
 
   private static class DropPanel extends JPanel {

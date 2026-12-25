@@ -17,8 +17,6 @@
  */
 package me.brandonli.mineswap.http;
 
-import static java.util.Objects.requireNonNull;
-
 import com.google.common.base.Preconditions;
 import com.google.common.primitives.Ints;
 import io.javalin.Javalin;
@@ -26,38 +24,82 @@ import io.javalin.http.Context;
 import io.javalin.http.HttpStatus;
 import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import me.brandonli.mineswap.MineSwap;
 import me.brandonli.mineswap.page.BlockPagedStore;
 import me.brandonli.mineswap.page.Page;
+import me.brandonli.mineswap.page.PageStore;
+import me.brandonli.mineswap.page.accessor.MapPageIds;
 import me.brandonli.mineswap.utils.IOUtils;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
+/**
+ * Serves pages over HTTP. The server only listens on the loopback interface and has no authentication, so only
+ * programs on the same machine can reach it.
+ */
 public final class HTTPMineSwapServer implements MineSwapServer {
 
-  private final MineSwap plugin;
-  private final BlockPagedStore store;
+  static final String BIND_HOST = "127.0.0.1";
+
+  private final @Nullable MineSwap plugin;
+  private final PageStore store;
+  private final ExecutorService responseExecutor;
 
   private @Nullable Javalin app;
 
   public HTTPMineSwapServer(final MineSwap plugin, final BlockPagedStore store) {
+    this(plugin, store, Executors.newVirtualThreadPerTaskExecutor());
+  }
+
+  HTTPMineSwapServer(final PageStore store, final ExecutorService responseExecutor) {
+    this(null, store, responseExecutor);
+  }
+
+  private HTTPMineSwapServer(
+      final @Nullable MineSwap plugin, final PageStore store, final ExecutorService responseExecutor) {
     this.plugin = plugin;
     this.store = store;
+    this.responseExecutor = responseExecutor;
   }
 
   public void start() {
+    this.start(Page.PAGE_PORT);
+  }
+
+  void start(final int port) {
     Preconditions.checkArgument(this.app == null, "Server is already running");
-    final Javalin app = Javalin.create().start(Page.PAGE_PORT);
+    final Javalin app = Javalin.create();
     app.get("/", this::handleDefaultMessage);
     app.get("/page", this::handlePageGet);
     app.put("/page", this::handlePagePut);
+    app.start(BIND_HOST, port);
     this.app = app;
   }
 
   public void stop() {
-    Preconditions.checkNotNull(this.app, "Server is already stopped");
-    final Javalin app = requireNonNull(this.app);
-    app.stop();
+    final @Nullable Javalin running = this.app;
     this.app = null;
+    if (running != null) {
+      running.stop();
+    }
+
+    this.responseExecutor.shutdown();
+  }
+
+  int getPort() {
+    final @Nullable Javalin running = this.app;
+    Preconditions.checkState(running != null, "Server is not running");
+    return running.port();
+  }
+
+  private void executeResponse(final Runnable command) {
+    try {
+      this.responseExecutor.execute(command);
+    } catch (final RejectedExecutionException exception) {
+      command.run();
+    }
   }
 
   private void handleDefaultMessage(final Context context) {
@@ -86,7 +128,9 @@ public final class HTTPMineSwapServer implements MineSwapServer {
     }
 
     final CompletableFuture<Void> future = this.store.queueWritePage(id, res);
-    context.future(() -> future.thenRun(() -> context.status(HttpStatus.OK)));
+    final CompletableFuture<Void> response =
+        future.whenCompleteAsync((result, failure) -> {}, this::executeResponse);
+    context.future(() -> response.thenRun(() -> context.status(HttpStatus.OK)));
   }
 
   private void handlePageGet(final Context context) {
@@ -96,9 +140,11 @@ public final class HTTPMineSwapServer implements MineSwapServer {
     }
 
     final int id = optionalId.getAsInt();
-    final CompletableFuture<String> future =
-        this.store.readPageAsync(id).thenApply(IOUtils::encodeIntoBase64);
-    context.future(() -> future.thenAccept(context::result));
+    final CompletableFuture<byte[]> future = this.store.readPageAsync(id);
+    final CompletableFuture<byte[]> response =
+        future.whenCompleteAsync((result, failure) -> {}, this::executeResponse);
+    final CompletableFuture<String> encoded = response.thenApply(IOUtils::encodeIntoBase64);
+    context.future(() -> encoded.thenAccept(context::result));
   }
 
   private OptionalInt validatePageId(final Context context) {
@@ -109,7 +155,7 @@ public final class HTTPMineSwapServer implements MineSwapServer {
     }
 
     final Integer id = Ints.tryParse(pageId);
-    if (id == null) {
+    if (id == null || id < 0 || id >= MapPageIds.maxPages()) {
       this.error(context, ERROR_INVALID_ID);
       return OptionalInt.empty();
     }
@@ -119,7 +165,12 @@ public final class HTTPMineSwapServer implements MineSwapServer {
 
   @Override
   public MineSwap getPlugin() {
-    return this.plugin;
+    final @Nullable MineSwap owner = this.plugin;
+    if (owner == null) {
+      throw new IllegalStateException("This server has no plugin");
+    }
+
+    return owner;
   }
 
   @Override

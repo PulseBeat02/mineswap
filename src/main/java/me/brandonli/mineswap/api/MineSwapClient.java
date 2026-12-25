@@ -19,6 +19,7 @@ package me.brandonli.mineswap.api;
 
 import com.google.common.base.Preconditions;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -30,10 +31,20 @@ import java.util.concurrent.Executors;
 import me.brandonli.mineswap.page.Page;
 import me.brandonli.mineswap.utils.IOUtils;
 
-public final class MineSwapClient {
+/**
+ * Talks to a MineSwap server over HTTP.
+ *
+ * <p>Failed requests throw {@link UncheckedIOException} for I/O failures and {@link IllegalStateException} for
+ * interrupted calls and for unexpected responses. Every failure is unchecked and never an {@link Error}. This class
+ * is thread-safe.
+ */
+public final class MineSwapClient implements AutoCloseable {
 
   private static final String REQUEST_FORMAT = "%s/page?id=%d";
   private static final Duration TIMEOUT = Duration.ofSeconds(30);
+
+  private static final int STATUS_OK = 200;
+  private static final int STATUS_ACCEPTED = 202;
 
   private final HttpClient client;
   private final ExecutorService executor;
@@ -52,69 +63,46 @@ public final class MineSwapClient {
   public byte[] readPage(final long id) {
     Preconditions.checkArgument(id >= 0, "Page ID cannot be negative");
 
-    final String request = REQUEST_FORMAT.formatted(this.url, id);
-    final URI uri = URI.create(request);
-    final HttpRequest req = HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build();
-    final HttpResponse<byte[]> res;
-    try {
-      res = this.client.send(req, HttpResponse.BodyHandlers.ofByteArray());
-    } catch (final IOException | InterruptedException e) {
-      throw new AssertionError(e);
-    }
-
-    final int code = res.statusCode();
-    if (code != 200) {
-      return new byte[Page.PAGE_SIZE_BYTES];
-    }
-
-    final String base64 = new String(res.body()).trim();
-    final byte[] data = IOUtils.decodeFromBase64(base64);
-    Preconditions.checkState(data.length == Page.PAGE_SIZE_BYTES, "Decoded page size is incorrect");
-
-    return data;
+    final HttpRequest request = this.createReadRequest(id);
+    final HttpResponse<byte[]> response = this.send(request);
+    return this.decodePage(response);
   }
 
   public CompletableFuture<byte[]> readPageAsync(final long id) {
     Preconditions.checkArgument(id >= 0, "Page ID cannot be negative");
 
-    final String request = REQUEST_FORMAT.formatted(this.url, id);
-    final URI uri = URI.create(request);
-    final HttpRequest req = HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build();
-
-    return this.client.sendAsync(req, HttpResponse.BodyHandlers.ofByteArray()).thenApply(res -> {
-      if (res.statusCode() != 200) {
-        return new byte[Page.PAGE_SIZE_BYTES];
-      }
-      final String base64 = new String(res.body()).trim();
-      return IOUtils.decodeFromBase64(base64);
-    });
+    final HttpRequest request = this.createReadRequest(id);
+    return this.client
+        .sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
+        .thenApply(this::decodePage);
   }
 
   public void writePage(final long id, final byte[] data) {
-    Preconditions.checkArgument(id >= 0, "Page ID cannot be negative");
-    Preconditions.checkNotNull(data, "Page data cannot be null");
-    Preconditions.checkArgument(
-        data.length == Page.PAGE_SIZE_BYTES,
-        "Page data must be exactly " + Page.PAGE_SIZE_BYTES + " bytes");
-
-    final String base64 = IOUtils.encodeIntoBase64(data);
-    final String request = REQUEST_FORMAT.formatted(this.url, id);
-    final URI uri = URI.create(request);
-    final HttpRequest.BodyPublisher publisher = HttpRequest.BodyPublishers.ofString(base64);
-    final HttpRequest req =
-        HttpRequest.newBuilder(uri).timeout(TIMEOUT).PUT(publisher).build();
-    final HttpResponse<byte[]> res;
-    try {
-      res = this.client.send(req, HttpResponse.BodyHandlers.ofByteArray());
-    } catch (final IOException | InterruptedException e) {
-      throw new AssertionError(e);
-    }
-
-    final int code = res.statusCode();
-    Preconditions.checkState(code == 200 || code == 202, "WritePage failed: HTTP " + code);
+    final HttpRequest request = this.createWriteRequest(id, data);
+    final HttpResponse<byte[]> response = this.send(request);
+    this.checkWritten(response);
   }
 
   public CompletableFuture<Void> writePageAsync(final long id, final byte[] data) {
+    final HttpRequest request = this.createWriteRequest(id, data);
+    return this.client
+        .sendAsync(request, HttpResponse.BodyHandlers.ofByteArray())
+        .thenAccept(this::checkWritten);
+  }
+
+  @Override
+  public void close() {
+    this.client.close();
+    this.executor.close();
+  }
+
+  private HttpRequest createReadRequest(final long id) {
+    final String request = REQUEST_FORMAT.formatted(this.url, id);
+    final URI uri = URI.create(request);
+    return HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build();
+  }
+
+  private HttpRequest createWriteRequest(final long id, final byte[] data) {
     Preconditions.checkArgument(id >= 0, "Page ID cannot be negative");
     Preconditions.checkNotNull(data, "Page data cannot be null");
     Preconditions.checkArgument(
@@ -125,16 +113,36 @@ public final class MineSwapClient {
     final String request = REQUEST_FORMAT.formatted(this.url, id);
     final URI uri = URI.create(request);
     final HttpRequest.BodyPublisher publisher = HttpRequest.BodyPublishers.ofString(base64);
-    final HttpRequest req =
-        HttpRequest.newBuilder(uri).timeout(TIMEOUT).PUT(publisher).build();
-
-    return this.client.sendAsync(req, HttpResponse.BodyHandlers.ofByteArray()).thenAccept(res -> {
-      final int code = res.statusCode();
-      Preconditions.checkState(code == 200 || code == 202, "WritePage failed: HTTP " + code);
-    });
+    return HttpRequest.newBuilder(uri).timeout(TIMEOUT).PUT(publisher).build();
   }
 
-  public void close() {
-    this.executor.shutdown();
+  private HttpResponse<byte[]> send(final HttpRequest request) {
+    try {
+      return this.client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+    } catch (final IOException exception) {
+      throw new UncheckedIOException(exception);
+    } catch (final InterruptedException exception) {
+      final Thread current = Thread.currentThread();
+      current.interrupt();
+      throw new IllegalStateException("Request was interrupted", exception);
+    }
+  }
+
+  private byte[] decodePage(final HttpResponse<byte[]> response) {
+    final int code = response.statusCode();
+    Preconditions.checkState(code == STATUS_OK, "ReadPage failed: HTTP %s", code);
+
+    final String base64 = new String(response.body()).trim();
+    final byte[] data = IOUtils.decodeFromBase64(base64);
+    Preconditions.checkState(
+        data.length == Page.PAGE_SIZE_BYTES, "Decoded page size %s is incorrect", data.length);
+
+    return data;
+  }
+
+  private void checkWritten(final HttpResponse<byte[]> response) {
+    final int code = response.statusCode();
+    Preconditions.checkState(
+        code == STATUS_OK || code == STATUS_ACCEPTED, "WritePage failed: HTTP %s", code);
   }
 }
