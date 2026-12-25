@@ -18,13 +18,15 @@
 package me.brandonli.mineswap.page;
 
 import com.google.common.base.Preconditions;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import me.brandonli.mineswap.MineSwap;
 import me.brandonli.mineswap.page.accessor.PageAccessor;
 import org.bukkit.Bukkit;
 import org.bukkit.scheduler.BukkitScheduler;
 
-public final class BlockPagedStore {
+public final class BlockPagedStore implements PageStore {
 
   private final MineSwap plugin;
   private final ParallelPageQueue writeQueue;
@@ -34,6 +36,7 @@ public final class BlockPagedStore {
     this.writeQueue = new ParallelPageQueue(plugin);
   }
 
+  @Override
   public CompletableFuture<Void> queueWritePage(final long pageId, final byte[] data) {
     Preconditions.checkArgument(
         data.length == Page.PAGE_SIZE_BYTES,
@@ -41,23 +44,16 @@ public final class BlockPagedStore {
     return this.writeQueue.queueWrite(pageId, data);
   }
 
+  @Override
   public CompletableFuture<byte[]> readPageAsync(final long pageId) {
-    final PageAccessor accessor = this.plugin.getPageAccessor();
+    final CompletableFuture<byte[]> future = new CompletableFuture<>();
     if (Bukkit.isPrimaryThread()) {
-      final byte[] read = accessor.readPage(pageId);
-      return CompletableFuture.completedFuture(read);
+      this.completeRead(pageId, future);
+      return future;
     }
 
-    final CompletableFuture<byte[]> future = new CompletableFuture<>();
     final BukkitScheduler scheduler = Bukkit.getScheduler();
-    scheduler.runTask(this.plugin, () -> {
-      try {
-        final byte[] result = accessor.readPage(pageId);
-        future.complete(result);
-      } catch (final Exception e) {
-        future.completeExceptionally(e);
-      }
-    });
+    scheduler.runTask(this.plugin, () -> this.completeRead(pageId, future));
     return future;
   }
 
@@ -71,5 +67,24 @@ public final class BlockPagedStore {
 
   public void shutdown() {
     this.writeQueue.shutdown();
+  }
+
+  private void completeRead(final long pageId, final CompletableFuture<byte[]> future) {
+    completeFrom(() -> this.readOnMainThread(pageId), future);
+  }
+
+  static void completeFrom(final Supplier<byte[]> read, final CompletableFuture<byte[]> future) {
+    try {
+      final byte[] result = read.get();
+      future.complete(result);
+    } catch (final Throwable throwable) {
+      future.completeExceptionally(throwable);
+    }
+  }
+
+  private byte[] readOnMainThread(final long pageId) {
+    final PageAccessor accessor = this.plugin.getPageAccessor();
+    final Optional<byte[]> pending = this.writeQueue.findPendingWrite(pageId);
+    return pending.orElseGet(() -> accessor.readPage(pageId));
   }
 }

@@ -17,8 +17,8 @@
  */
 package me.brandonli.mineswap.page;
 
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import me.brandonli.mineswap.MineSwap;
 import me.brandonli.mineswap.page.accessor.PageAccessor;
 import org.bukkit.Bukkit;
@@ -27,7 +27,7 @@ import org.bukkit.scheduler.BukkitTask;
 
 public final class ParallelPageQueue {
 
-  private final ConcurrentLinkedQueue<PageWriteTask> queue;
+  private final PageWriteBuffer buffer;
   private final BukkitTask processorTask;
   private final MineSwap plugin;
 
@@ -35,7 +35,7 @@ public final class ParallelPageQueue {
 
   @SuppressWarnings("all")
   public ParallelPageQueue(final MineSwap plugin) {
-    this.queue = new ConcurrentLinkedQueue<>();
+    this.buffer = new PageWriteBuffer();
     this.plugin = plugin;
     this.running = true;
     this.processorTask = this.startProcessing();
@@ -47,44 +47,24 @@ public final class ParallelPageQueue {
   }
 
   private void processBatch() {
-    if (!this.running || this.queue.isEmpty()) {
+    if (!this.running || this.buffer.isEmpty()) {
       return;
     }
 
     final PageAccessor accessor = this.plugin.getPageAccessor();
-    final long startTime = System.nanoTime();
-    int processed = 0;
-    while (processed < Page.PAGES_PER_TICK && !this.queue.isEmpty()) {
-      final PageWriteTask task = this.queue.poll();
-      if (task == null) {
-        break;
-      }
-
-      final CompletableFuture<Void> future = task.future();
-      try {
-        final long id = task.pageId();
-        final byte[] data = task.data();
-        accessor.writePage(id, data);
-        future.complete(null);
-      } catch (final Exception e) {
-        future.completeExceptionally(e);
-      }
-
-      processed++;
-      if (System.nanoTime() - startTime > Page.MAX_PAGE_WRITE_NANOS) {
-        break;
-      }
-    }
+    this.buffer.processBatch(accessor, Page.PAGES_PER_TICK, Page.MAX_PAGE_WRITE_NANOS);
   }
 
   public CompletableFuture<Void> queueWrite(final long pageId, final byte[] data) {
-    final CompletableFuture<Void> future = new CompletableFuture<>();
-    this.queue.add(new PageWriteTask(pageId, data, future));
-    return future;
+    return this.buffer.queueWrite(pageId, data);
+  }
+
+  public Optional<byte[]> findPendingWrite(final long pageId) {
+    return this.buffer.findPendingWrite(pageId);
   }
 
   public int size() {
-    return this.queue.size();
+    return this.buffer.size();
   }
 
   public void shutdown() {
@@ -95,27 +75,12 @@ public final class ParallelPageQueue {
     }
 
     if (!Bukkit.isPrimaryThread()) {
-      PageWriteTask task;
       final AssertionError error = new AssertionError("Not on main thread during shutdown");
-      while ((task = this.queue.poll()) != null) {
-        final CompletableFuture<Void> future = task.future();
-        future.completeExceptionally(error);
-      }
+      this.buffer.failAll(error);
       return;
     }
 
     final PageAccessor accessor = this.plugin.getPageAccessor();
-    PageWriteTask task;
-    while ((task = this.queue.poll()) != null) {
-      final CompletableFuture<Void> future = task.future();
-      final long id = task.pageId();
-      final byte[] data = task.data();
-      try {
-        accessor.writePage(id, data);
-        future.complete(null);
-      } catch (final Exception e) {
-        future.completeExceptionally(e);
-      }
-    }
+    this.buffer.drain(accessor);
   }
 }
