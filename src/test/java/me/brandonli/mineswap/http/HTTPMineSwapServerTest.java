@@ -102,8 +102,10 @@ final class HTTPMineSwapServerTest {
       assertEquals(400, read.statusCode(), id);
       assertEquals(MineSwapServer.ERROR_INVALID_ID, read.body());
 
-      final HttpResponse<String> write = this.put("/page?id=" + id, port, this.encodePage());
+      // No body: the server answers without reading it, which can reset the connection of a client still sending.
+      final HttpResponse<String> write = this.put("/page?id=" + id, port, "");
       assertEquals(400, write.statusCode(), id);
+      assertEquals(MineSwapServer.ERROR_INVALID_ID, write.body());
     }
 
     final HttpResponse<String> missing = this.get("/page", port);
@@ -161,6 +163,26 @@ final class HTTPMineSwapServerTest {
 
     assertEquals(500, response.statusCode());
     assertEquals(1, this.executor.submissions.get());
+  }
+
+  @Test
+  void shouldAnswerAReadThatFailedWithAnError() throws Exception {
+    this.store.readResult.completeExceptionally(new NoSuchMethodError("boom"));
+    this.server.start(0);
+
+    final HttpResponse<String> response = this.get("/page?id=3", this.server.getPort());
+
+    assertEquals(500, response.statusCode());
+  }
+
+  @Test
+  void shouldAnswerAWriteThatFailedWithAnError() throws Exception {
+    this.store.writeResult.completeExceptionally(new NoSuchMethodError("boom"));
+    this.server.start(0);
+
+    final HttpResponse<String> response = this.put("/page?id=2", this.server.getPort(), this.encodePage());
+
+    assertEquals(500, response.statusCode());
   }
 
   @Test

@@ -18,6 +18,8 @@
 package me.brandonli.mineswap.api;
 
 import com.google.common.base.Preconditions;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -25,6 +27,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -38,7 +41,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  * <p>Pages are cached up to a limit, and the least recently used page is evicted first. A dirty page is written back
  * asynchronously when it is evicted, and is remembered until the server confirms the write: touching it again reuses
  * the remembered data, writes of one page reach the server in order, and a failed write is retried by the next
- * {@link #flushAll()} or {@link #close()}.
+ * {@link #flushAll()} or {@link #close()}. Only when every slot for unconfirmed writes holds a failed one does an
+ * eviction retry the oldest itself and report its failure, and a flush stop without trying the remaining pages.
  *
  * <p>This class is thread-safe. Every access takes one lock, so threads are serialized.
  */
@@ -218,52 +222,58 @@ public final class MineSwapMemorySegment implements MemorySegment {
     }
   }
 
-  private PendingWrite startWrite(final long pageId, final PageFrame frame) {
-    while (this.pendingWrites.size() >= MAX_PENDING_WRITES
-        && !this.pendingWrites.containsKey(pageId)) {
-      this.awaitOldestWrite();
-    }
-
+  private void startWrite(final long pageId, final PageFrame frame) {
     final @Nullable PendingWrite previous = this.pendingWrites.get(pageId);
-    if (previous != null) {
+    if (previous == null) {
+      this.awaitEvictionSlot();
+    } else {
       this.awaitFailure(previous.future);
     }
 
-    final byte[] snapshot = frame.data.clone();
-    final CompletableFuture<Void> future = this.client.writePageAsync(pageId, snapshot);
-    final PendingWrite write = new PendingWrite(pageId, snapshot, frame, future);
+    this.sendWrite(pageId, frame.data.clone(), frame);
+  }
+
+  private void awaitEvictionSlot() {
+    this.settlePendingWrites();
+    if (this.awaitFreeSlot()) {
+      return;
+    }
+
+    final PendingWrite oldest = this.pendingWrites.values().iterator().next();
+    this.client.writePage(oldest.pageId, oldest.data);
+    this.forget(oldest);
+  }
+
+  private boolean awaitFreeSlot() {
+    while (this.pendingWrites.size() >= MAX_PENDING_WRITES) {
+      final Optional<PendingWrite> running =
+          this.pendingWrites.values().stream().filter(write -> !write.future.isDone()).findFirst();
+      running.ifPresent(write -> this.awaitFailure(write.future));
+      this.pendingWrites.values().removeIf(write -> this.isSuccessful(write.future));
+      if (running.isEmpty()) {
+        break;
+      }
+    }
+
+    return this.pendingWrites.size() < MAX_PENDING_WRITES;
+  }
+
+  private PendingWrite sendWrite(final long pageId, final byte[] data, final PageFrame frame) {
+    final CompletableFuture<Void> future = this.client.writePageAsync(pageId, data);
+    final PendingWrite write = new PendingWrite(pageId, data, frame, future);
     this.pendingWrites.remove(pageId);
     this.pendingWrites.put(pageId, write);
     return write;
   }
 
-  private void awaitOldestWrite() {
-    final Iterator<PendingWrite> iterator = this.pendingWrites.values().iterator();
-    final PendingWrite oldest = iterator.next();
-    this.awaitFailure(oldest.future);
-    this.finishWrite(oldest);
-  }
-
   private void settlePendingWrites() {
-    if (this.pendingWrites.isEmpty()) {
-      return;
-    }
-
-    final List<PendingWrite> writes = new ArrayList<>(this.pendingWrites.values());
-    for (final PendingWrite write : writes) {
-      if (write.future.isDone()) {
-        this.finishWrite(write);
-      }
-    }
+    this.pendingWrites.values().removeIf(this::isSettled);
   }
 
-  private void finishWrite(final PendingWrite write) {
-    final boolean lost = !this.isSuccessful(write.future) && !this.cache.containsKey(write.pageId);
-    if (lost) {
-      this.client.writePage(write.pageId, write.data);
-    }
-
-    this.forget(write);
+  // A cached page with an unconfirmed write is always dirty, so the cache still owns its data.
+  private boolean isSettled(final PendingWrite write) {
+    return write.future.isDone()
+        && (this.isSuccessful(write.future) || this.cache.containsKey(write.pageId));
   }
 
   private void forget(final PendingWrite write) {
@@ -285,11 +295,7 @@ public final class MineSwapMemorySegment implements MemorySegment {
 
   private void flushLocked() {
     final List<RuntimeException> failures = new ArrayList<>();
-    final List<PendingWrite> evicted = new ArrayList<>(this.pendingWrites.values());
-    for (final PendingWrite write : evicted) {
-      this.awaitFailure(write.future);
-      this.finishQuietly(write, failures);
-    }
+    this.retryEvictedWrites(failures);
 
     final List<PendingWrite> flushes = this.startFlushes(failures);
     for (final PendingWrite flush : flushes) {
@@ -299,12 +305,52 @@ public final class MineSwapMemorySegment implements MemorySegment {
     this.throwFailures(failures);
   }
 
-  private void finishQuietly(final PendingWrite write, final List<RuntimeException> failures) {
-    try {
-      this.finishWrite(write);
-    } catch (final RuntimeException exception) {
-      failures.add(exception);
+  private void retryEvictedWrites(final List<RuntimeException> failures) {
+    for (final PendingWrite write : this.pendingWrites.values()) {
+      this.awaitFailure(write.future);
     }
+    this.settlePendingWrites();
+
+    final List<PendingWrite> retries = new ArrayList<>();
+    for (final PendingWrite write : List.copyOf(this.pendingWrites.values())) {
+      try {
+        retries.add(this.sendWrite(write.pageId, write.data, write.frame));
+      } catch (final RuntimeException exception) {
+        failures.add(exception);
+      }
+    }
+
+    for (final PendingWrite retry : retries) {
+      this.finishRetry(retry, failures);
+    }
+  }
+
+  private void finishRetry(final PendingWrite retry, final List<RuntimeException> failures) {
+    final @Nullable Throwable failure = this.awaitFailure(retry.future);
+    if (failure == null) {
+      this.forget(retry);
+    } else {
+      failures.add(this.retryFailure(retry.pageId, failure));
+    }
+  }
+
+  // Throws what the blocking MineSwapClient.writePage() would.
+  private RuntimeException retryFailure(final long pageId, final Throwable failure) {
+    final @Nullable Throwable cause = failure.getCause();
+    if (cause instanceof final IOException exception) {
+      return new UncheckedIOException(exception);
+    }
+
+    if (cause instanceof final RuntimeException exception) {
+      return exception;
+    }
+
+    return this.writeFailure(pageId, failure);
+  }
+
+  private RuntimeException writeFailure(final long pageId, final Throwable failure) {
+    final String message = "Page %d could not be written".formatted(pageId);
+    return new IllegalStateException(message, failure);
   }
 
   private List<PendingWrite> startFlushes(final List<RuntimeException> failures) {
@@ -315,8 +361,12 @@ public final class MineSwapMemorySegment implements MemorySegment {
         continue;
       }
 
+      if (!this.awaitFreeSlot()) {
+        break;
+      }
+
       try {
-        flushes.add(this.startWrite(entry.getKey(), frame));
+        flushes.add(this.sendWrite(entry.getKey(), frame.data.clone(), frame));
       } catch (final RuntimeException exception) {
         failures.add(exception);
       }
@@ -329,8 +379,7 @@ public final class MineSwapMemorySegment implements MemorySegment {
     if (failure == null) {
       flush.frame.dirty = false;
     } else {
-      final String message = "Page %d could not be written".formatted(flush.pageId);
-      failures.add(new IllegalStateException(message, failure));
+      failures.add(this.writeFailure(flush.pageId, failure));
     }
 
     this.forget(flush);

@@ -70,6 +70,7 @@ public final class HTTPMineSwapServer implements MineSwapServer {
 
   void start(final int port) {
     Preconditions.checkArgument(this.app == null, "Server is already running");
+    MapPageIds.maxPages(); // a bad property must fail before the port is bound
     final Javalin app = Javalin.create();
     app.get("/", this::handleDefaultMessage);
     app.get("/page", this::handlePageGet);

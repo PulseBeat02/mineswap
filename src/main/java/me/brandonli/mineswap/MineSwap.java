@@ -23,6 +23,7 @@ import me.brandonli.mineswap.http.HTTPMineSwapServer;
 import me.brandonli.mineswap.page.BlockPagedStore;
 import me.brandonli.mineswap.page.Page;
 import me.brandonli.mineswap.page.accessor.MapPageAccessor;
+import me.brandonli.mineswap.page.accessor.MapPageIds;
 import me.brandonli.mineswap.page.accessor.PageAccessor;
 import me.brandonli.mineswap.utils.VoidChunkGenerator;
 import org.bukkit.Bukkit;
@@ -41,6 +42,9 @@ public final class MineSwap extends JavaPlugin {
 
   @Override
   public void onEnable() {
+    final long maxPages = MapPageIds.maxPages();
+    this.getLogger().info("Serving up to %s pages.".formatted(maxPages));
+
     this.swapWorld = this.getOrCreateSwapWorld();
     this.store = new BlockPagedStore(this);
     this.server = new HTTPMineSwapServer(this, this.store);

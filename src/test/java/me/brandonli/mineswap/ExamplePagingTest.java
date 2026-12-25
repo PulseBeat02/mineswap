@@ -18,13 +18,24 @@
 package me.brandonli.mineswap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import me.brandonli.mineswap.page.Page;
+import me.brandonli.mineswap.page.accessor.MapPageIds;
 import org.junit.jupiter.api.Test;
 
 final class ExamplePagingTest {
 
   private static final int ELEMENTS = 1 << 28;
   private static final int SAMPLE_STEP = ELEMENTS / 1024;
+
+  private static final Path BUILD_SCRIPT = Path.of("build.gradle.kts");
+  private static final Pattern SERVER_HEAP = Pattern.compile("\"-Xmx(\\d+)([mg])\"");
 
   @Test
   void shouldComputeTheHighlightIndexWithoutOverflow() {
@@ -39,5 +50,17 @@ final class ExamplePagingTest {
     assertEquals(0, ExamplePaging.sampleSlotOf(0));
     assertEquals(1, ExamplePaging.sampleSlotOf(SAMPLE_STEP));
     assertEquals(1023, ExamplePaging.sampleSlotOf(SAMPLE_STEP * 1023));
+  }
+
+  @Test
+  void shouldFitTheDemoInThePageLimitOfTheDevelopmentServer() throws IOException {
+    final String script = Files.readString(BUILD_SCRIPT);
+    final Matcher heap = SERVER_HEAP.matcher(script);
+    assertTrue(heap.find(), "No server heap in " + BUILD_SCRIPT);
+
+    final long unit = heap.group(2).equals("g") ? 1L << 30 : 1L << 20;
+    final long limit = MapPageIds.computeMaxPages(null, Long.parseLong(heap.group(1)) * unit);
+    final long demoPages = Math.ceilDiv(ExamplePaging.MEMORY_SIZE, Page.PAGE_SIZE_BYTES);
+    assertTrue(demoPages <= limit, "The demo needs " + demoPages + " pages, the limit is " + limit);
   }
 }

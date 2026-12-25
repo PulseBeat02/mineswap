@@ -22,6 +22,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
 import me.brandonli.mineswap.api.MineSwapClient;
 import me.brandonli.mineswap.api.MineSwapMemorySegment;
@@ -39,6 +40,7 @@ final class FileSwapLoader {
   private final String url;
   private final Observer observer;
   private final long idleDelayMilliseconds;
+  private final ThreadFactory threadFactory;
 
   interface Observer {
     void loading(String fileName, long size);
@@ -55,10 +57,19 @@ final class FileSwapLoader {
   }
 
   FileSwapLoader(final String url, final Observer observer, final long idleDelayMilliseconds) {
+    this(url, observer, idleDelayMilliseconds, task -> new Thread(task, "FileLoaderThread"));
+  }
+
+  FileSwapLoader(
+      final String url,
+      final Observer observer,
+      final long idleDelayMilliseconds,
+      final ThreadFactory threadFactory) {
     this.busy = new AtomicBoolean(false);
     this.url = url;
     this.observer = observer;
     this.idleDelayMilliseconds = idleDelayMilliseconds;
+    this.threadFactory = threadFactory;
   }
 
   boolean isBusy() {
@@ -70,14 +81,14 @@ final class FileSwapLoader {
       return Optional.empty();
     }
 
-    final Thread thread = new Thread(() -> this.run(file), "FileLoaderThread");
     try {
+      final Thread thread = this.threadFactory.newThread(() -> this.run(file));
       thread.start();
-    } catch (final RuntimeException exception) {
+      return Optional.of(thread);
+    } catch (final RuntimeException | Error exception) {
       this.busy.set(false);
       throw exception;
     }
-    return Optional.of(thread);
   }
 
   boolean load(final Path file) {

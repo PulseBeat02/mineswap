@@ -20,6 +20,7 @@ package me.brandonli.mineswap.page;
 import com.google.common.base.Preconditions;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 import me.brandonli.mineswap.MineSwap;
 import me.brandonli.mineswap.page.accessor.PageAccessor;
 import org.bukkit.Bukkit;
@@ -69,11 +70,15 @@ public final class BlockPagedStore implements PageStore {
   }
 
   private void completeRead(final long pageId, final CompletableFuture<byte[]> future) {
+    completeFrom(() -> this.readOnMainThread(pageId), future);
+  }
+
+  static void completeFrom(final Supplier<byte[]> read, final CompletableFuture<byte[]> future) {
     try {
-      final byte[] result = this.readOnMainThread(pageId);
+      final byte[] result = read.get();
       future.complete(result);
-    } catch (final Exception exception) {
-      future.completeExceptionally(exception);
+    } catch (final Throwable throwable) {
+      future.completeExceptionally(throwable);
     }
   }
 

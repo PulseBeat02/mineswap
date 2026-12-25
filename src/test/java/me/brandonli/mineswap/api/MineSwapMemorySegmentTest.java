@@ -17,6 +17,7 @@
  */
 package me.brandonli.mineswap.api;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -42,6 +43,13 @@ final class MineSwapMemorySegmentTest {
 
   private static final int ALTERNATIONS = 12;
   private static final int ALTERNATING_WRITE_DELAY = 50;
+
+  private static final int FAILURE_ARRIVAL_MILLISECONDS = 300;
+  private static final int RETRY_DELAY = 300;
+
+  private static final int PENDING_WRITE_SLOTS = 32;
+  private static final int LARGE_CACHE = 40;
+  private static final int ALWAYS_FAIL = 1_000_000;
 
   private static final int THREADS = 4;
   private static final int PAGES_PER_THREAD = 4;
@@ -236,6 +244,107 @@ final class MineSwapMemorySegmentTest {
     this.verify(segment);
     segment.flushAll();
     this.verifyStored();
+  }
+
+  @Test
+  void shouldServeOtherPagesWhileAnEvictedWriteKeepsFailing() throws InterruptedException {
+    this.stub.failPage(0);
+    final MineSwapMemorySegment segment = this.createSegment(10, 1);
+    segment.setByte(0, (byte) 5);
+    segment.getByte(PAGE);
+    Thread.sleep(FAILURE_ARRIVAL_MILLISECONDS);
+
+    assertDoesNotThrow(() -> segment.getByte(6 * PAGE));
+    final byte unsaved = segment.getByte(0);
+    assertEquals(5, unsaved);
+
+    assertDoesNotThrow(() -> segment.getByte(7 * PAGE));
+    this.stub.recoverPage(0);
+    segment.flushAll();
+    final byte stored = this.stub.getPage(0)[0];
+    assertEquals(5, stored);
+  }
+
+  @Test
+  void shouldRetryFailedEvictedWritesAtTheSameTime() throws InterruptedException {
+    this.stub.failPuts(ALWAYS_FAIL);
+    final MineSwapMemorySegment segment = this.createSegment(10, 1);
+    this.writeMarkers(segment, 4);
+    segment.getByte(4 * PAGE);
+    Thread.sleep(FAILURE_ARRIVAL_MILLISECONDS);
+
+    this.stub.failPuts(0);
+    this.stub.setPutDelayMilliseconds(RETRY_DELAY);
+    this.stub.resetPeakRunningPuts();
+    segment.flushAll();
+
+    final int peak = this.stub.getPeakRunningPuts();
+    assertTrue(peak > 1, "Concurrent PUTs: " + peak);
+    this.assertMarkersStored(4);
+  }
+
+  @Test
+  void shouldStopAFlushOnceEverySlotHoldsAFailedEvictedWrite() throws InterruptedException {
+    final int pages = PENDING_WRITE_SLOTS + LARGE_CACHE;
+    this.stub.failPuts(ALWAYS_FAIL);
+    final MineSwapMemorySegment segment = this.createSegment(pages, LARGE_CACHE);
+    this.writeMarkers(segment, pages);
+    Thread.sleep(FAILURE_ARRIVAL_MILLISECONDS);
+    final long putsBefore = this.countPuts();
+
+    assertThrows(RuntimeException.class, segment::flushAll);
+    assertEquals(PENDING_WRITE_SLOTS, this.countPuts() - putsBefore);
+
+    this.stub.failPuts(0);
+    segment.flushAll();
+    this.assertMarkersStored(pages);
+  }
+
+  @Test
+  void shouldStopAFlushOnceEverySlotHoldsAFailedFlushWrite() {
+    this.stub.failPuts(ALWAYS_FAIL);
+    final MineSwapMemorySegment segment = this.createSegment(LARGE_CACHE, LARGE_CACHE);
+    this.writeMarkers(segment, LARGE_CACHE);
+
+    assertThrows(RuntimeException.class, segment::flushAll);
+    assertEquals(PENDING_WRITE_SLOTS, this.countPuts());
+
+    this.stub.failPuts(0);
+    segment.flushAll();
+    this.assertMarkersStored(LARGE_CACHE);
+  }
+
+  @Test
+  void shouldKeepThePageWhenNoSlotCanBeFreedForItsEviction() {
+    final int pages = PENDING_WRITE_SLOTS + 1;
+    this.stub.failPuts(ALWAYS_FAIL);
+    final MineSwapMemorySegment segment = this.createSegment(pages + 1, 1);
+    this.writeMarkers(segment, pages);
+
+    assertThrows(IllegalStateException.class, () -> segment.getByte(pages * PAGE));
+    final byte cached = segment.getByte(PENDING_WRITE_SLOTS * PAGE);
+    assertEquals((byte) pages, cached);
+
+    this.stub.failPuts(0);
+    segment.flushAll();
+    this.assertMarkersStored(pages);
+  }
+
+  private void writeMarkers(final MineSwapMemorySegment segment, final int pages) {
+    for (int page = 0; page < pages; page++) {
+      segment.setByte(page * PAGE, (byte) (page + 1));
+    }
+  }
+
+  private void assertMarkersStored(final int pages) {
+    for (int page = 0; page < pages; page++) {
+      final byte stored = this.stub.getPage(page)[0];
+      assertEquals((byte) (page + 1), stored, "Page " + page);
+    }
+  }
+
+  private long countPuts() {
+    return this.stub.getRequests().stream().filter(request -> request.startsWith("PUT")).count();
   }
 
   private MineSwapMemorySegment createSegment(final int pages, final int maxCachedPages) {

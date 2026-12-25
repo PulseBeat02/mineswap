@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -52,10 +53,14 @@ public final class StubPageServer implements AutoCloseable {
   private final List<String> appliedWrites;
   private final ConcurrentLinkedQueue<Long> putDelays;
   private final AtomicInteger failingPuts;
+  private final Set<Long> failingPages;
+  private final AtomicInteger runningPuts;
+  private final AtomicInteger peakRunningPuts;
 
   private volatile int getStatus;
   private volatile boolean wrongLength;
   private volatile long getDelayMilliseconds;
+  private volatile long putDelayMilliseconds;
 
   public StubPageServer() throws IOException {
     this.pages = new ConcurrentHashMap<>();
@@ -63,6 +68,9 @@ public final class StubPageServer implements AutoCloseable {
     this.appliedWrites = new CopyOnWriteArrayList<>();
     this.putDelays = new ConcurrentLinkedQueue<>();
     this.failingPuts = new AtomicInteger();
+    this.failingPages = ConcurrentHashMap.newKeySet();
+    this.runningPuts = new AtomicInteger();
+    this.peakRunningPuts = new AtomicInteger();
     this.getStatus = 200;
     this.executor = Executors.newCachedThreadPool();
 
@@ -95,6 +103,26 @@ public final class StubPageServer implements AutoCloseable {
 
   public void failPuts(final int count) {
     this.failingPuts.set(count);
+  }
+
+  public void setPutDelayMilliseconds(final long milliseconds) {
+    this.putDelayMilliseconds = milliseconds;
+  }
+
+  public void failPage(final long id) {
+    this.failingPages.add(id);
+  }
+
+  public void recoverPage(final long id) {
+    this.failingPages.remove(id);
+  }
+
+  public int getPeakRunningPuts() {
+    return this.peakRunningPuts.get();
+  }
+
+  public void resetPeakRunningPuts() {
+    this.peakRunningPuts.set(0);
   }
 
   public byte[] getPage(final long id) {
@@ -163,8 +191,10 @@ public final class StubPageServer implements AutoCloseable {
     if (delay != null) {
       this.sleep(delay);
     }
+    this.holdPut();
 
-    if (this.failingPuts.getAndUpdate(count -> Math.max(0, count - 1)) > 0) {
+    final boolean failingPage = this.failingPages.contains(id);
+    if (failingPage || this.failingPuts.getAndUpdate(count -> Math.max(0, count - 1)) > 0) {
       exchange.sendResponseHeaders(500, -1);
       return;
     }
@@ -172,6 +202,13 @@ public final class StubPageServer implements AutoCloseable {
     this.pages.put(id, data);
     this.appliedWrites.add(id + ":" + data[0]);
     exchange.sendResponseHeaders(200, -1);
+  }
+
+  private void holdPut() {
+    final int running = this.runningPuts.incrementAndGet();
+    this.peakRunningPuts.accumulateAndGet(running, Math::max);
+    this.sleep(this.putDelayMilliseconds);
+    this.runningPuts.decrementAndGet();
   }
 
   private void sleep(final long milliseconds) {

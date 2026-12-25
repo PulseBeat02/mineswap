@@ -23,6 +23,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import me.brandonli.mineswap.page.accessor.PageAccessor;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Holds page writes that are waiting to be applied, and remembers the newest waiting write of every page so that
@@ -31,6 +33,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  * <p>Writes may be queued from any thread. Applying them is meant for the server's main thread.
  */
 public final class PageWriteBuffer {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(PageWriteBuffer.class);
 
   private final ConcurrentLinkedQueue<PageWriteTask> queue;
   private final ConcurrentHashMap<Long, PageWriteTask> latest;
@@ -104,9 +108,14 @@ public final class PageWriteBuffer {
   private void apply(final PageAccessor accessor, final PageWriteTask task) {
     try {
       accessor.writePage(task.pageId(), task.data());
-    } catch (final Exception exception) {
+    } catch (final Throwable throwable) {
+      // At shutdown nothing is left to read the future, so an Error would otherwise vanish.
+      if (throwable instanceof Error) {
+        LOGGER.error("Could not write page {}.", task.pageId(), throwable);
+      }
+
       this.latest.remove(task.pageId(), task);
-      task.future().completeExceptionally(exception);
+      task.future().completeExceptionally(throwable);
       return;
     }
 

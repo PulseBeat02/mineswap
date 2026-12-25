@@ -35,7 +35,7 @@ public final class ExamplePaging {
 
   private static final long ONE_GIGABYTE = 1L * 1024 * 1024 * 1024;
   private static final int NUM_ELEMENTS = (int) (ONE_GIGABYTE / 4);
-  private static final long MEMORY_SIZE = ONE_GIGABYTE + 4096;
+  static final long MEMORY_SIZE = ONE_GIGABYTE + 4096;
   private static final int SAMPLE_COUNT = 1024;
   private static final int SAMPLE_STEP = NUM_ELEMENTS / SAMPLE_COUNT;
   private static final int FAILED_PHASE = 5;

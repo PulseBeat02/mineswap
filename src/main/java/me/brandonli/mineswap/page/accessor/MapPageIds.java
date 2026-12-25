@@ -41,15 +41,23 @@ public final class MapPageIds {
 
   private static final int HEAP_DIVISOR = 2;
 
-  private static final long MAX_PAGES = computeMaxPages(
-      System.getProperty(MAX_PAGES_PROPERTY), Runtime.getRuntime().maxMemory());
+  // Zero until first use: parsing in a static initializer would bury a bad property in a class initialization error.
+  private static volatile long cachedMaxPages;
 
   private MapPageIds() {
     throw new UnsupportedOperationException("This is a utility class and cannot be instantiated");
   }
 
   public static long maxPages() {
-    return MAX_PAGES;
+    long limit = cachedMaxPages;
+    if (limit == 0) {
+      final String property = System.getProperty(MAX_PAGES_PROPERTY);
+      final long maxHeapBytes = Runtime.getRuntime().maxMemory();
+      limit = computeMaxPages(property, maxHeapBytes);
+      cachedMaxPages = limit;
+    }
+
+    return limit;
   }
 
   public static long computeMaxPages(final @Nullable String property, final long maxHeapBytes) {
@@ -63,7 +71,7 @@ public final class MapPageIds {
   }
 
   public static int baseMapId(final long pageId) {
-    return baseMapId(pageId, MAX_PAGES);
+    return baseMapId(pageId, maxPages());
   }
 
   public static int baseMapId(final long pageId, final long maxPages) {

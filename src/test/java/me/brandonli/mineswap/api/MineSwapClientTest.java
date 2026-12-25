@@ -17,6 +17,7 @@
  */
 package me.brandonli.mineswap.api;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -28,12 +29,15 @@ import java.net.ServerSocket;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 import me.brandonli.mineswap.page.Page;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 final class MineSwapClientTest {
+
+  private static final long WRITE_TIMEOUT_SECONDS = 5;
 
   private StubPageServer stub;
   private MineSwapClient client;
@@ -128,7 +132,7 @@ final class MineSwapClientTest {
     this.client.close();
 
     assertEquals(List.of("0:7"), this.stub.getAppliedWrites());
-    assertTrue(write.isDone());
+    assertDoesNotThrow(() -> write.get(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS));
   }
 
   private int findUnusedPort() throws IOException {

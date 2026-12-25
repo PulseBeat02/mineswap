@@ -20,6 +20,7 @@ package me.brandonli.mineswap.page;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -123,6 +124,32 @@ final class PageWriteBufferTest {
   }
 
   @Test
+  void shouldFailAndForgetAWriteThatThrowsAnError() {
+    this.accessor.erroring.add(5L);
+    final CompletableFuture<Void> failed = this.buffer.queueWrite(5, this.page(1));
+
+    this.buffer.processBatch(this.accessor, BATCH_LIMIT, NO_TIME_LIMIT);
+
+    final CompletionException exception = assertThrows(CompletionException.class, failed::join);
+    assertInstanceOf(NoSuchMethodError.class, exception.getCause());
+    assertTrue(this.buffer.findPendingWrite(5).isEmpty());
+  }
+
+  @Test
+  void shouldKeepDrainingAfterAWriteThrowsAnError() {
+    this.accessor.erroring.add(5L);
+    final CompletableFuture<Void> failed = this.buffer.queueWrite(5, this.page(1));
+    final CompletableFuture<Void> applied = this.buffer.queueWrite(6, this.page(2));
+
+    this.buffer.drain(this.accessor);
+
+    assertTrue(failed.isCompletedExceptionally());
+    assertTrue(applied.isDone());
+    assertFalse(applied.isCompletedExceptionally());
+    assertArrayEquals(this.page(2), this.accessor.readPage(6L));
+  }
+
+  @Test
   void shouldApplyEveryQueuedWriteWhenDraining() {
     this.buffer.queueWrite(1, this.page(1));
     this.buffer.queueWrite(2, this.page(2));
@@ -154,11 +181,16 @@ final class PageWriteBufferTest {
 
     private final Map<Long, byte[]> pages = new HashMap<>();
     private final Set<Long> failing = new HashSet<>();
+    private final Set<Long> erroring = new HashSet<>();
 
     @Override
     public void writePage(final long pageId, final byte[] data) {
       if (this.failing.contains(pageId)) {
         throw new IllegalStateException("Cannot write page " + pageId);
+      }
+
+      if (this.erroring.contains(pageId)) {
+        throw new NoSuchMethodError("Cannot write page " + pageId);
       }
 
       this.pages.put(pageId, data);
