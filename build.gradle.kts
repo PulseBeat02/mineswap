@@ -97,10 +97,6 @@ tasks {
         dependsOn("shadowJar")
     }
 
-    build {
-        dependsOn("spotlessApply")
-    }
-
     runServer {
         downloadPlugins {
             url("https://cdn.modrinth.com/data/z4HZZnLr/versions/MOe9fY3h/FastAsyncWorldEdit-Bukkit-2.15.0.jar")
